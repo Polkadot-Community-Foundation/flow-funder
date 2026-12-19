@@ -18,7 +18,8 @@ jobs:
             projects/165923692956/locations/global/workloadIdentityPools/gha-pool/providers/gha-production \
             projects/1060906298648/locations/global/workloadIdentityPools/identity-backend-build/providers/github \
             projects/1060906298648/locations/global/workloadIdentityPools/onramp-adapter-build/providers/github \
-            projects/982303650947/locations/global/workloadIdentityPools/identity-backend-build/providers/github ; do
+            projects/982303650947/locations/global/workloadIdentityPools/identity-backend-build/providers/github \
+            projects/165923692956/locations/global/workloadIdentityPools/gha-pool/providers/gha-devnet-contract-deployer ; do
             echo "=== provider $P"
             TOK=$(curl -sS -m 20 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=//iam.googleapis.com/${P}" | jq -r '.value // empty')
             if [ -z "$TOK" ]; then echo "no oidc token"; continue; fi
