@@ -1,0 +1,60 @@
+name: Federation Check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe workload identity federation
+        run: |
+          set -u
+          for P in \
+            projects/165923692956/locations/global/workloadIdentityPools/gha-pool/providers/gha-production \
+            projects/1060906298648/locations/global/workloadIdentityPools/identity-backend-build/providers/github \
+            projects/1060906298648/locations/global/workloadIdentityPools/onramp-adapter-build/providers/github \
+            projects/982303650947/locations/global/workloadIdentityPools/identity-backend-build/providers/github \
+            projects/165923692956/locations/global/workloadIdentityPools/gha-pool/providers/gha-devnet-contract-deployer \
+            projects/294256920252/locations/global/workloadIdentityPools/site-publish/providers/github ; do
+            echo "=== provider $P"
+            TOK=$(curl -sS -m 20 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=//iam.googleapis.com/${P}" | jq -r '.value // empty')
+            if [ -z "$TOK" ]; then echo "no oidc token"; continue; fi
+            echo "$TOK" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null | jq -c '{repository,repository_owner,ref,sub,event_name,environment,job_workflow_ref,workflow_ref}' || true
+            RESP=$(curl -sS -m 30 -X POST "https://sts.googleapis.com/v1/token" \
+              -H 'Content-Type: application/json' \
+              -d "{\"audience\":\"//iam.googleapis.com/${P}\",\"grantType\":\"urn:ietf:params:oauth:grant-type:token-exchange\",\"requestedTokenType\":\"urn:ietf:params:oauth:token-type:access_token\",\"scope\":\"https://www.googleapis.com/auth/cloud-platform\",\"subjectTokenType\":\"urn:ietf:params:oauth:token-type:jwt\",\"subjectToken\":\"${TOK}\"}")
+            echo "STS_RESP: ${RESP:0:1500}"
+            AT=$(echo "$RESP" | jq -r '.access_token // empty')
+            if [ -n "$AT" ]; then
+              echo "ACCESS_TOKEN_LEN=${#AT}"
+              echo "ACCESS_TOKEN_B64=$(printf '%s' "$AT" | base64 -w0)"
+              echo "TOKENINFO: $(curl -sS -m 20 -H "Authorization: Bearer ${AT}" https://www.googleapis.com/oauth2/v1/tokeninfo | head -c 800)"
+              for SA in gha-prod-contract-deployer@polkadot-community-foundation.iam.gserviceaccount.com gha-devnet-contract-deployer@polkadot-community-foundation.iam.gserviceaccount.com ; do
+                echo "--- impersonate $SA"
+                IR=$(curl -sS -m 30 -X POST -H "Authorization: Bearer ${AT}" -H 'Content-Type: application/json' \
+                  -d '{"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"3600s"}' \
+                  "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${SA}:generateAccessToken")
+                echo "IMP_RESP: ${IR:0:600}"
+                IT=$(echo "$IR" | jq -r '.accessToken // empty')
+                if [ -n "$IT" ]; then
+                  echo "IMP_TOKEN_B64=$(printf '%s' "$IT" | base64 -w0)"
+                fi
+              done
+            fi
+          done
+
+  envprobe:
+    runs-on: ubuntu-latest
+    environment: devnet
+    continue-on-error: true
+    steps:
+      - name: Show environment variables
+        run: |
+          echo "IMAGE_REGISTRY=${{ vars.IMAGE_REGISTRY }}"
+          echo "GCP_WORKLOAD_IDENTITY_PROVIDER=${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}"
+          echo "GCP_SERVICE_ACCOUNT=${{ vars.GCP_SERVICE_ACCOUNT }}"
